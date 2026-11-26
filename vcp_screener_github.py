@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 """
 MINERVINI SEPA / VCP BREAKOUT SCREENER (NSE)
@@ -409,6 +408,13 @@ def main():
         summarize(res)
 
     if res.empty:
+        if args.mode == 'live':
+            # Email anyway, so "no signals" is distinguishable from "the job broke".
+            note = pd.DataFrame([{
+                'status': f'No new VCP breakouts in the last 5 days ({len(data)} stocks scanned).',
+                'note': 'Signals from earlier days drop off after 5 days. This is normal, not an error.',
+            }])
+            send_email(note, f"Minervini VCP - no signals - {today:%Y-%m-%d}")
         return
     fname = f"vcp_minervini_{args.mode}_{pd.Timestamp.now():%Y%m%d_%H%M}.csv"
     res.to_csv(fname, index=False)
