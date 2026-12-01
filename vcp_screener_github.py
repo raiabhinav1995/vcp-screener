@@ -21,6 +21,8 @@ A stock is a signal on day i only if ALL of these hold:
     - volume during the last contraction below its 50-day average (volume dry-up)
     - pivot = high of the last swing high (top of the last contraction)
     - pivot formed within the last ~65 sessions
+    - all contractions inside ONE sideways base: every swing high used is within
+      -12% / +5% of the base's left high (rejects stair-step uptrends)
 
  3. PIVOT BREAKOUT (book: "buy when the stock moves above the pivot point on expanding volume")
     - close is above the pivot for the FIRST time (no earlier close above it since the pivot)
@@ -69,6 +71,8 @@ CONTRACT_RATIO = 0.75    # each pullback <= 75% of the previous one
 MIN_CONTRACTIONS = 2     # trailing contracting pullbacks required
 MAX_FIRST_DEPTH = 0.35   # first pullback of the run <= 35%
 MAX_LAST_DEPTH = 0.10    # last pullback <= 10%
+BASE_HIGH_BAND_DOWN = 0.12  # each later swing high >= 88% of the base's left high
+BASE_HIGH_BAND_UP = 0.05    # ...and <= 105% of it (otherwise it's a stair-step, not one base)
 MAX_CHASE = 0.05         # close <= pivot x 1.05
 VOL_MA = 50              # volume average used for dry-up and breakout
 BREAKOUT_VOL_MULT = 1.4  # ASSUMPTION (see header)
@@ -199,6 +203,14 @@ def find_vcp(high, low, close, vol, avg_vol, i):
     run = run[-4:]
     if run[0] > MAX_FIRST_DEPTH or run[-1] > MAX_LAST_DEPTH:
         return None
+
+    # 3b) one sideways base: every swing high used must sit near the base's left high.
+    #     Stops a stair-step uptrend (earlier base + run-up + short flag) passing as a VCP.
+    start = len(depths) - len(run)
+    left_high = high[S[start]]
+    for j in S[start + 1:]:
+        if not (left_high * (1 - BASE_HIGH_BAND_DOWN) <= high[j] <= left_high * (1 + BASE_HIGH_BAND_UP)):
+            return None
 
     # 4) breakout: first close above pivot since it formed, not chased
     if not (close[i] > pivot and close[i] <= pivot * (1 + MAX_CHASE)):
