@@ -21,8 +21,9 @@ A stock is a signal on day i only if ALL of these hold:
     - volume during the last contraction below its 50-day average (volume dry-up)
     - pivot = high of the last swing high (top of the last contraction)
     - pivot formed within the last ~65 sessions
-    - all contractions inside ONE sideways base: every swing high used is within
-      -12% / +5% of the base's left high (rejects stair-step uptrends)
+    - contractions are counted in the CURRENT base only: a rally to new highs resets
+      the count (every swing high used is within -12% / +5% of the base's left high)
+    - the base is at least ~3 weeks old (15 sessions)
 
  3. PIVOT BREAKOUT (book: "buy when the stock moves above the pivot point on expanding volume")
     - close is above the pivot for the FIRST time (no earlier close above it since the pivot)
@@ -73,6 +74,7 @@ MAX_FIRST_DEPTH = 0.35   # first pullback of the run <= 35%
 MAX_LAST_DEPTH = 0.10    # last pullback <= 10%
 BASE_HIGH_BAND_DOWN = 0.12  # each later swing high >= 88% of the base's left high
 BASE_HIGH_BAND_UP = 0.05    # ...and <= 105% of it (otherwise it's a stair-step, not one base)
+MIN_BASE_SESSIONS = 15      # base (from its left high to the breakout) at least ~3 weeks
 MAX_CHASE = 0.05         # close <= pivot x 1.05
 VOL_MA = 50              # volume average used for dry-up and breakout
 BREAKOUT_VOL_MULT = 1.4  # ASSUMPTION (see header)
@@ -191,26 +193,36 @@ def find_vcp(high, low, close, vol, avg_vol, i):
     for a, b in zip(S[:-1], S[1:]):
         depths.append((high[a] - low[a:b + 1].min()) / high[a])
 
-    # 3) trailing run of contracting pullbacks (each <= CONTRACT_RATIO x previous)
-    run = [depths[-1]]
-    for k in range(len(depths) - 2, -1, -1):
-        if run[0] <= CONTRACT_RATIO * depths[k]:
-            run.insert(0, depths[k])
+    # 3) contractions of the CURRENT base only. Walk back from the latest pullback.
+    #    An earlier swing high joins the base only if every later swing high sits within
+    #    -12%/+5% of it (same sideways base) AND the pullbacks keep contracting.
+    #    A rally to new highs therefore resets the count: older contractions are dropped.
+    def same_base(k):
+        # S[k] as the base's left high: all later swing highs must stay near it
+        hk = high[S[k]]
+        return all(hk * (1 - BASE_HIGH_BAND_DOWN) <= high[j] <= hk * (1 + BASE_HIGH_BAND_UP)
+                   for j in S[k + 1:])
+
+    last = len(depths) - 1
+    chain = [last]                       # longest contracting chain ending at the latest pullback
+    for k in range(last - 1, -1, -1):
+        if depths[chain[0]] <= CONTRACT_RATIO * depths[k]:
+            chain.insert(0, k)
         else:
             break
+    # the base starts at the EARLIEST left high in that chain that keeps all later highs in band;
+    # anything before a rally to new highs is dropped (count resets)
+    start = next((k for k in chain if same_base(k)), None)
+    if start is None:
+        return None                      # latest "pullback" spans a rally: no fresh base yet
+    run_idx = [k for k in chain if k >= start][-4:]
+    run = [depths[k] for k in run_idx]
     if len(run) < MIN_CONTRACTIONS:
         return None
-    run = run[-4:]
     if run[0] > MAX_FIRST_DEPTH or run[-1] > MAX_LAST_DEPTH:
         return None
-
-    # 3b) one sideways base: every swing high used must sit near the base's left high.
-    #     Stops a stair-step uptrend (earlier base + run-up + short flag) passing as a VCP.
-    start = len(depths) - len(run)
-    left_high = high[S[start]]
-    for j in S[start + 1:]:
-        if not (left_high * (1 - BASE_HIGH_BAND_DOWN) <= high[j] <= left_high * (1 + BASE_HIGH_BAND_UP)):
-            return None
+    if i - S[run_idx[0]] < MIN_BASE_SESSIONS:
+        return None                      # base too young (book: at least ~3 weeks)
 
     # 4) breakout: first close above pivot since it formed, not chased
     if not (close[i] > pivot and close[i] <= pivot * (1 + MAX_CHASE)):
